@@ -23,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Scanner;
+import java.util.Set;
 import java.util.TreeMap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -40,14 +41,30 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class TraceComparisonTest {
 
+    /**
+     * Molecules where this port and the original Toxtree take different paths, and why.
+     * <p>
+     * All three are N-acylated amino acids, and all three turn on Verhaar rule 0.2, "Have a logKow between 0 and
+     * 6". CDK 2.14.1 corrected the SMARTS of the C-terminal amino acid correction of {@code XLogPDescriptor},
+     * which no longer matches a residue whose nitrogen is acylated: their logP moves, and with it the answer to
+     * the rule. The reference traces come from the original Toxtree, which carries an older CDK, so the
+     * divergence is in the library and not in this port. Cephalexin, the first one, goes from -2.192 to -0.026.
+     * <p>
+     * The assertion requires the divergence to be exactly this set, so a new one still fails.
+     */
+    private static final Set<String> XLOGP_AMINO_ACID_DIVERGENCES = Set.of(
+            "CC1=C(N2C(SC1)C(NC(=O)C(N)c1ccccc1)C2=O)C(O)=O",
+            "O=C(NC(C(=O)O)CSC(F)=C(F)C(F)(F)F)C",
+            "O=C(O)C(NS(=O)(=O)c1ccccc1)CCC(=O)NCC");
+
     private record Reference(String smiles, String category, String trace) {
     }
 
     @Test
     void verhaarReproducesToxtree() throws Exception {
         Agreement agreement = report(new VerhaarTree(), "reference/verhaar-core.tsv");
-        assertEquals(agreement.compared(), agreement.sameTrace(),
-                "Every decision trace must match the one Toxtree produced");
+        assertEquals(XLOGP_AMINO_ACID_DIVERGENCES, Set.copyOf(agreement.differentTraces()),
+                "Only the known XLogP divergences may take a different path");
     }
 
     @Test
@@ -78,8 +95,13 @@ class TraceComparisonTest {
         report(new CramerTree(), "reference/cramer-logp.tsv");
     }
 
-    /** @param compared molecules classified, @param sameTrace how many took the very same path */
-    private record Agreement(int compared, int sameCategory, int sameTrace) {
+    /**
+     * @param compared molecules classified
+     * @param sameCategory how many came out in the same class
+     * @param sameTrace how many took the very same path
+     * @param differentTraces the SMILES of the molecules that took a different path
+     */
+    private record Agreement(int compared, int sameCategory, int sameTrace, List<String> differentTraces) {
     }
 
     private Agreement report(DecisionTree tree, String resource) throws IOException {
@@ -92,6 +114,7 @@ class TraceComparisonTest {
         int sameTrace = 0;
         int usable = 0;
         int reachedUnimplemented = 0;
+        List<String> differentTraces = new ArrayList<>();
 
         for (Reference reference : references) {
             IAtomContainer mol;
@@ -111,6 +134,8 @@ class TraceComparisonTest {
             }
             if (result.trace().equals(reference.trace())) {
                 sameTrace++;
+            } else {
+                differentTraces.add(reference.smiles());
             }
 
             Map<String, String> expected = answersOf(reference.trace());
@@ -156,7 +181,7 @@ class TraceComparisonTest {
             });
         }
         System.out.println(out);
-        return new Agreement(usable, sameCategory, sameTrace);
+        return new Agreement(usable, sameCategory, sameTrace, differentTraces);
     }
 
     private static double percent(int part, int total) {
